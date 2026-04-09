@@ -1,0 +1,7 @@
+{
+  "name": "GradeMate AI",
+  "description": "Automated exam grading system using AI vision to grade multiple-choice tests and extract student names.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}

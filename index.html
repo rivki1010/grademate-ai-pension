@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GradeMate AI - בדיקת מבחנים אוטומטית</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@300;400;500;700&display=swap" rel="stylesheet">
+    <style>
+      body {
+        font-family: 'Rubik', sans-serif;
+        background-color: #f8fafc;
+        margin: 0;
+      }
+      
+      /* --- תיקון קריטי להדפסה --- */
+      @media print {
+        @page {
+          size: A4;
+          margin: 0;
+        }
+        
+        /* ביטול הגדרות גובה ו-Flexbox שחוסמות את ההדפסה */
+        html, body, #root {
+          height: auto !important;
+          overflow: visible !important;
+          display: block !important;
+          background: white !important;
+        }
+
+        /* הסתרת כל האלמנטים הרגילים */
+        .no-print, header, footer, .control-bar {
+          display: none !important;
+        }
+
+        /* הצגת אזור ההדפסה בלבד */
+        .print-only {
+          display: block !important;
+          position: absolute;
+          top: 0;
+          left: 0;
+          width: 100%;
+        }
+
+        /* הגדרת דף A4 מדוייק לכל מבחן */
+        .print-container {
+          width: 210mm;
+          height: 297mm;
+          position: relative;
+          overflow: hidden;
+          margin: 0;
+          padding: 0;
+          page-break-after: always; /* שבירת דף אחרי כל מבחן */
+          page-break-inside: avoid;
+        }
+
+        /* התמונה ברקע */
+        .print-bg {
+          position: absolute;
+          top: 0;
+          left: 0;
+          width: 100%;
+          height: 100%;
+          object-fit: contain; /* שומר על פרופורציות */
+          z-index: 1;
+        }
+
+        /* שכבת הציונים מעל */
+        .print-overlay {
+          position: absolute;
+          top: 0;
+          left: 0;
+          width: 100%;
+          height: 100%;
+          z-index: 10;
+        }
+      }
+      
+      /* במצב רגיל - אזור ההדפסה מוסתר */
+      .print-only {
+        display: none;
+      }
+    </style>
+    
+    <script type="importmap">
+    {
+      "imports": {
+        "react/": "https://esm.sh/react@^19.2.4/",
+        "react": "https://esm.sh/react@^19.2.4",
+        "@google/genai": "https://esm.sh/@google/genai@^1.40.0",
+        "react-dom/": "https://esm.sh/react-dom@^19.2.4/",
+        "lucide-react": "https://esm.sh/lucide-react@^0.563.0"
+      }
+    }
+    </script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/index.tsx"></script>
+  </body>
+</html>
