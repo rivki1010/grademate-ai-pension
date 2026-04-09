@@ -1,23 +1,38 @@
-import React, { useMemo, useState } from 'react';
-import { Calculator, Download, FileSpreadsheet, ShieldAlert, TrendingUp, Upload, Wallet } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  BadgeCheck,
+  Calculator,
+  CircleDollarSign,
+  Download,
+  Link as LinkIcon,
+  Sparkles,
+  TrendingUp,
+  Upload
+} from 'lucide-react';
+import { parsePensionFileWithFallback } from './pension/aiParser';
 import { calculatePensionProjection } from './pension/calculator';
 import { formatCurrency, formatNumber, formatPercent } from './pension/format';
-import { unifyRecords } from './pension/parser';
+import { unifyProfile, unifyRecords } from './pension/parser';
 import { AIParseConfig, DEFAULT_TAX_BRACKETS, ParseMode, ParsedPensionFile, PensionAssumptions, TaxConfig } from './pension/types';
-import { parsePensionFileWithFallback } from './pension/aiParser';
+
+const MARKET_BENCHMARK_NOMINAL_RETURN = 4.5;
+const HIGH_RETURN_WARNING_GAP = 2;
 
 const defaultAssumptions: PensionAssumptions = {
   currentAge: 35,
   retirementAge: 67,
+  startingBalanceOverride: 0,
   annualContribution: 36000,
   annualContributionGrowthPercent: 2,
   expectedAnnualReturnPercentOverride: undefined,
   annualManagementFeePercent: 0.8,
+  annualInflationPercent: 2.2,
   annuityFactor: 200
 };
 
 const defaultTaxConfig: TaxConfig = {
-  pensionExemptionPercent: 52,
+  pensionExemptionPercent: 57.5,
   creditPoints: 2.25,
   creditPointValueMonthly: 242,
   brackets: DEFAULT_TAX_BRACKETS
@@ -28,28 +43,56 @@ const updateNumber = (value: string, fallback = 0): number => {
   return Number.isFinite(n) ? n : fallback;
 };
 
+const legalSources = [
+  { title: 'מדרגות מס ונקודות זיכוי', url: 'https://www.kolzchut.org.il/he/%D7%9E%D7%93%D7%A8%D7%92%D7%95%D7%AA_%D7%9E%D7%A1_%D7%94%D7%9B%D7%A0%D7%A1%D7%94' },
+  { title: 'פטור ממס על קצבה מזכה', url: 'https://www.kolzchut.org.il/he/%D7%A4%D7%98%D7%95%D7%A8_%D7%9E%D7%9E%D7%A1_%D7%A2%D7%9C_%D7%A7%D7%A6%D7%91%D7%94' },
+  { title: 'מחשבון פנסיה רשות שוק ההון', url: 'https://pensyanet.cma.gov.il/' },
+  { title: 'השוואת קופות גמל וקרנות', url: 'https://gemelnet.cma.gov.il/' }
+];
+
 const App: React.FC = () => {
   const [parsedFiles, setParsedFiles] = useState<ParsedPensionFile[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [isParsing, setIsParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
   const [parseMode, setParseMode] = useState<ParseMode>('library');
   const [aiConfig, setAiConfig] = useState<AIParseConfig>({
     provider: 'gemini',
     model: 'gemini-2.5-flash',
     apiKey: ''
   });
+
   const [assumptions, setAssumptions] = useState<PensionAssumptions>(defaultAssumptions);
   const [taxConfig, setTaxConfig] = useState<TaxConfig>(defaultTaxConfig);
 
   const unifiedRecords = useMemo(() => unifyRecords(parsedFiles), [parsedFiles]);
+  const extractedProfile = useMemo(() => unifyProfile(parsedFiles), [parsedFiles]);
   const result = useMemo(() => calculatePensionProjection(unifiedRecords, assumptions, taxConfig), [unifiedRecords, assumptions, taxConfig]);
-  const canUseAI = parseMode === 'library' || (aiConfig.apiKey.trim().length > 0 && aiConfig.model.trim().length > 0);
+
+  const canUseAI = parseMode === 'library' || (aiConfig.model.trim().length > 0 && aiConfig.apiKey.trim().length > 0);
+  const effectiveNominalReturn = assumptions.expectedAnnualReturnPercentOverride ?? result.inferredAverageReturnPercent;
+  const showReturnWarning = effectiveNominalReturn > MARKET_BENCHMARK_NOMINAL_RETURN + HIGH_RETURN_WARNING_GAP;
+
+  useEffect(() => {
+    if (!parsedFiles.length) return;
+    setAssumptions((prev) => ({
+      ...prev,
+      currentAge: extractedProfile.age ?? prev.currentAge,
+      startingBalanceOverride: extractedProfile.currentBalance ?? prev.startingBalanceOverride,
+      annualContribution: extractedProfile.monthlyContribution ? extractedProfile.monthlyContribution * 12 : prev.annualContribution,
+      annualManagementFeePercent: extractedProfile.managementFeePercent ?? prev.annualManagementFeePercent,
+      expectedAnnualReturnPercentOverride: extractedProfile.annualReturnPercent ?? prev.expectedAnnualReturnPercentOverride
+    }));
+    if (extractedProfile.gender === 'female') {
+      setTaxConfig((prev) => ({ ...prev, creditPoints: Math.max(prev.creditPoints, 2.75) }));
+    }
+  }, [parsedFiles, extractedProfile]);
 
   const handleFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
+    if (!files?.length) return;
     if (!canUseAI) {
-      setError('במצב AI צריך להזין Model ו-API Key.');
+      setError('במצב AI חייבים להזין Model ו-API Key.');
       return;
     }
     setIsParsing(true);
@@ -59,31 +102,42 @@ const App: React.FC = () => {
       setParsedFiles((prev) => [...prev, ...parsed]);
       setWarnings((prev) => [...prev, ...parsed.flatMap((f) => f.warnings.map((w) => `${f.fileName}: ${w}`))]);
     } catch {
-      setError('לא הצלחתי לפענח את הקבצים. בדוק פורמט קובץ, בחירת ספק ומפתח API במידת הצורך.');
+      setError('פענוח הקבצים נכשל. בדוק פורמט, ספק AI ומפתח.');
     } finally {
       setIsParsing(false);
     }
   };
 
   const downloadTemplate = () => {
-    const template = [
-      { year: 2021, opening_balance: 150000, contributions: 28000, closing_balance: 188000, return_percent: 6.5, management_fee: 0.9 },
-      { year: 2022, opening_balance: 188000, contributions: 30000, closing_balance: 210000, return_percent: -3.2, management_fee: 0.9 },
-      { year: 2023, opening_balance: 210000, contributions: 32000, closing_balance: 255000, return_percent: 8.4, management_fee: 0.85 }
-    ];
-    const blob = new Blob([JSON.stringify({ records: template }, null, 2)], { type: 'application/json' });
+    const sample = {
+      profile: {
+        age: 38,
+        gender: 'female',
+        currentBalance: 412000,
+        monthlyContribution: 3500,
+        annualReturnPercent: 5.1,
+        managementFeePercent: 0.75
+      },
+      records: [
+        { year: 2022, opening_balance: 290000, contributions: 39000, closing_balance: 310000, return_percent: -3.1, management_fee: 0.8 },
+        { year: 2023, opening_balance: 310000, contributions: 41000, closing_balance: 372000, return_percent: 9.2, management_fee: 0.78 },
+        { year: 2024, opening_balance: 372000, contributions: 42000, closing_balance: 412000, return_percent: 4.7, management_fee: 0.75 }
+      ]
+    };
+    const blob = new Blob([JSON.stringify(sample, null, 2)], { type: 'application/json' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = 'pension-template.json';
+    link.download = 'pension-template-v2.json';
     link.click();
     URL.revokeObjectURL(link.href);
   };
 
-  const downloadReport = () => {
+  const exportReport = () => {
     const payload = {
+      parsedFiles: parsedFiles.map((f) => ({ fileName: f.fileName, profile: f.profile, rows: f.records.length, warnings: f.warnings })),
+      extractedProfile,
       assumptions,
       taxConfig,
-      unifiedRecords,
       result
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -95,289 +149,212 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100" dir="rtl">
-      <div className="mx-auto max-w-7xl px-4 py-8 md:px-8">
-        <header className="rounded-3xl border border-slate-800 bg-gradient-to-l from-slate-900 to-slate-800 p-6 shadow-2xl shadow-cyan-900/20 md:p-10">
-          <div className="flex flex-wrap items-center justify-between gap-6">
-            <div>
-              <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-400/10 px-3 py-1 text-xs font-semibold text-cyan-200">
-                <Wallet size={14} />
-                Pension Intelligence
-              </p>
-              <h1 className="text-2xl font-black text-white md:text-4xl">מערכת תחזית קצבת פנסיה מקריאה קבצים</h1>
-              <p className="mt-3 max-w-3xl text-sm text-slate-300 md:text-base">
-                העלה קבצים שנתיים של פנסיה וקרן השתלמות, המערכת תחשב תשואה ממוצעת היסטורית, תחזית הון עד פרישה, קצבה חודשית ברוטו, הערכת מס וקצבה נטו.
-              </p>
-              <p className="mt-3 text-xs text-cyan-200">הנתונים מעובדים מקומית בדפדפן בלבד. אין שליחה לשרת ואין שמירה.</p>
-            </div>
-            <button
-              onClick={downloadTemplate}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-600 bg-slate-900 px-4 py-2 text-sm font-bold hover:border-cyan-400 hover:text-cyan-200"
-            >
-              <FileSpreadsheet size={16} />
-              הורדת תבנית קובץ
-            </button>
+    <div className="app-shell" dir="rtl">
+      <div className="app-gradient-orb orb-1" />
+      <div className="app-gradient-orb orb-2" />
+      <div className="app-container">
+        <header className="hero-card">
+          <div>
+            <p className="hero-eyebrow"><Sparkles size={14} /> Pension Intelligence Studio</p>
+            <h1>תחזית קצבת פנסיה חכמה עם חילוץ אוטומטי מהקבצים</h1>
+            <p>
+              המערכת מושכת אוטומטית מהמסמכים: גיל, מין, יתרה נוכחית, תשואה, דמי ניהול, הפקדה חודשית ועוד.
+              כברירת מחדל הפענוח לוקאלי וללא שליחת מידע החוצה.
+            </p>
+          </div>
+          <div className="hero-actions">
+            <button className="btn-secondary" onClick={downloadTemplate}>הורדת תבנית</button>
+            <button className="btn-primary" onClick={exportReport}><Download size={16} /> ייצוא דוח</button>
           </div>
         </header>
 
-        <main className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-3">
-          <section className="rounded-3xl border border-slate-800 bg-slate-900/80 p-5 lg:col-span-2">
-            <h2 className="mb-4 text-xl font-black text-white">העלאת נתונים</h2>
-            <div className="mb-4 rounded-2xl border border-slate-700 bg-slate-950/80 p-4">
-              <p className="mb-3 text-sm font-semibold text-slate-200">שיטת פענוח</p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setParseMode('library')}
-                  className={`rounded-lg px-3 py-2 text-sm font-bold ${parseMode === 'library' ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                >
-                  ספריה מקומית (ברירת מחדל)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setParseMode('ai')}
-                  className={`rounded-lg px-3 py-2 text-sm font-bold ${parseMode === 'ai' ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-200'}`}
-                >
-                  AI מדויק יותר
-                </button>
-              </div>
-              <p className="mt-2 text-xs text-slate-400">במצב ספריה אין שליחת מידע החוצה. במצב AI, הקובץ נשלח לספק שבחרת עם המפתח שאתה מזין.</p>
+        <section className="grid-layout">
+          <article className="card card-large">
+            <h2><Upload size={18} /> העלאת קבצים ופענוח</h2>
+
+            <div className="mode-switch">
+              <button className={parseMode === 'library' ? 'active' : ''} onClick={() => setParseMode('library')}>ספריה מקומית</button>
+              <button className={parseMode === 'ai' ? 'active' : ''} onClick={() => setParseMode('ai')}>AI מדויק יותר</button>
             </div>
+            <p className="muted">
+              במצב ספריה: ללא API וללא שליחה החוצה. במצב AI: הנתונים נשלחים רק לספק שבחרת עם המפתח שאתה מזין עכשיו.
+            </p>
 
             {parseMode === 'ai' && (
-              <div className="mb-4 grid grid-cols-1 gap-3 rounded-2xl border border-cyan-300/30 bg-cyan-400/5 p-4 md:grid-cols-3">
-                <label className="text-sm">
-                  ספק מודל
-                  <select
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2"
-                    value={aiConfig.provider}
-                    onChange={(e) => setAiConfig((prev) => ({ ...prev, provider: e.target.value as AIParseConfig['provider'] }))}
-                  >
+              <div className="ai-config">
+                <label>
+                  ספק
+                  <select value={aiConfig.provider} onChange={(e) => setAiConfig((p) => ({ ...p, provider: e.target.value as AIParseConfig['provider'] }))}>
                     <option value="gemini">Gemini</option>
                     <option value="openai">OpenAI</option>
                     <option value="anthropic">Anthropic</option>
                   </select>
                 </label>
-                <label className="text-sm">
+                <label>
                   Model ID
-                  <input
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2"
-                    value={aiConfig.model}
-                    onChange={(e) => setAiConfig((prev) => ({ ...prev, model: e.target.value }))}
-                    placeholder="gemini-2.5-flash / gpt-4.1-mini / claude-3-5-sonnet"
-                  />
+                  <input value={aiConfig.model} onChange={(e) => setAiConfig((p) => ({ ...p, model: e.target.value }))} />
                 </label>
-                <label className="text-sm">
+                <label>
                   API Key
-                  <input
-                    type="password"
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2"
-                    value={aiConfig.apiKey}
-                    onChange={(e) => setAiConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
-                    placeholder="מוזן רק בזיכרון, לא נשמר"
-                  />
+                  <input type="password" value={aiConfig.apiKey} onChange={(e) => setAiConfig((p) => ({ ...p, apiKey: e.target.value }))} />
                 </label>
               </div>
             )}
 
-            <label className="mb-4 flex cursor-pointer flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-cyan-300/40 bg-cyan-300/5 p-8 text-center transition hover:bg-cyan-300/10">
-              <Upload />
-              <span className="text-sm font-semibold">גרור לכאן או לחץ לבחירת קבצי CSV/JSON</span>
-              <span className="text-xs text-slate-400">אפשר להעלות כמה קבצים מכמה חברות ומסלולים</span>
-              <input type="file" multiple accept=".csv,.json,.txt" className="hidden" onChange={(e) => void handleFiles(e.target.files)} />
+            <label className="dropzone">
+              <Upload size={20} />
+              <span>גרור לכאן קבצי CSV/JSON או לחץ לבחירה</span>
+              <small>המערכת תנסה לזהות אוטומטית פרופיל אישי + נתונים שנתיים</small>
+              <input type="file" accept=".csv,.json,.txt,.pdf,application/pdf" multiple onChange={(e) => void handleFiles(e.target.files)} />
             </label>
-            {!canUseAI && parseMode === 'ai' && <p className="mb-3 text-xs text-amber-300">השלם Model ו-API Key כדי להפעיל פענוח AI.</p>}
 
-            {isParsing && <p className="text-sm text-cyan-200">מפענח קבצים...</p>}
-            {error && <p className="rounded-xl border border-red-400/40 bg-red-500/10 p-3 text-sm text-red-200">{error}</p>}
+            {isParsing && <p className="status parsing">מפענח קבצים...</p>}
+            {error && <p className="status error">{error}</p>}
             {warnings.length > 0 && (
-              <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-xs text-amber-100">
-                <p className="mb-2 font-bold">אזהרות פענוח</p>
-                <ul className="space-y-1">
-                  {warnings.slice(0, 8).map((warning) => (
-                    <li key={warning}>- {warning}</li>
-                  ))}
-                </ul>
+              <div className="warning-box">
+                <h4>אזהרות פענוח</h4>
+                {warnings.slice(0, 6).map((w) => <p key={w}>• {w}</p>)}
               </div>
             )}
 
-            <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-800">
-              <table className="min-w-full text-sm">
-                <thead className="bg-slate-800/70">
+            <div className="table-wrap">
+              <table>
+                <thead>
                   <tr>
-                    <th className="px-3 py-2 text-right">שנה</th>
-                    <th className="px-3 py-2 text-right">יתרה פתיחה</th>
-                    <th className="px-3 py-2 text-right">הפקדות</th>
-                    <th className="px-3 py-2 text-right">תשואה</th>
-                    <th className="px-3 py-2 text-right">דמי ניהול</th>
-                    <th className="px-3 py-2 text-right">יתרה סגירה</th>
+                    <th>שנה</th>
+                    <th>יתרת פתיחה</th>
+                    <th>הפקדות</th>
+                    <th>הפקדה חודשית</th>
+                    <th>תשואה</th>
+                    <th>דמי ניהול</th>
+                    <th>יתרת סגירה</th>
                   </tr>
                 </thead>
                 <tbody>
                   {unifiedRecords.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="px-3 py-5 text-center text-slate-400">
-                        עדיין לא נטענו נתונים.
-                      </td>
-                    </tr>
+                    <tr><td colSpan={7} className="empty">עדיין אין נתונים</td></tr>
                   )}
                   {unifiedRecords.map((row) => (
-                    <tr key={row.year} className="border-t border-slate-800">
-                      <td className="px-3 py-2">{row.year}</td>
-                      <td className="px-3 py-2">{row.openingBalance !== undefined ? formatCurrency(row.openingBalance) : '-'}</td>
-                      <td className="px-3 py-2">{row.contributions !== undefined ? formatCurrency(row.contributions) : '-'}</td>
-                      <td className="px-3 py-2">{row.returnPercent !== undefined ? formatPercent(row.returnPercent) : '-'}</td>
-                      <td className="px-3 py-2">{row.managementFeePercent !== undefined ? formatPercent(row.managementFeePercent) : '-'}</td>
-                      <td className="px-3 py-2">{row.closingBalance !== undefined ? formatCurrency(row.closingBalance) : '-'}</td>
+                    <tr key={row.year}>
+                      <td>{row.year}</td>
+                      <td>{row.openingBalance !== undefined ? formatCurrency(row.openingBalance) : '-'}</td>
+                      <td>{row.contributions !== undefined ? formatCurrency(row.contributions) : '-'}</td>
+                      <td>{row.monthlyContribution !== undefined ? formatCurrency(row.monthlyContribution) : '-'}</td>
+                      <td>{row.returnPercent !== undefined ? formatPercent(row.returnPercent) : '-'}</td>
+                      <td>{row.managementFeePercent !== undefined ? formatPercent(row.managementFeePercent) : '-'}</td>
+                      <td>{row.closingBalance !== undefined ? formatCurrency(row.closingBalance) : '-'}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </section>
+          </article>
 
-          <section className="space-y-6">
-            <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-5">
-              <h3 className="mb-4 text-lg font-black text-white">הנחות תחזית</h3>
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <label>
-                  גיל נוכחי
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" value={assumptions.currentAge} onChange={(e) => setAssumptions((p) => ({ ...p, currentAge: updateNumber(e.target.value, 0) }))} />
-                </label>
-                <label>
-                  גיל פרישה
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" value={assumptions.retirementAge} onChange={(e) => setAssumptions((p) => ({ ...p, retirementAge: updateNumber(e.target.value, 0) }))} />
-                </label>
-                <label>
-                  הפקדה שנתית
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" value={assumptions.annualContribution} onChange={(e) => setAssumptions((p) => ({ ...p, annualContribution: updateNumber(e.target.value, 0) }))} />
-                </label>
-                <label>
-                  צמיחת הפקדה %
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" step="0.1" value={assumptions.annualContributionGrowthPercent} onChange={(e) => setAssumptions((p) => ({ ...p, annualContributionGrowthPercent: updateNumber(e.target.value, 0) }))} />
-                </label>
-                <label>
-                  דמי ניהול שנתיים %
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" step="0.01" value={assumptions.annualManagementFeePercent} onChange={(e) => setAssumptions((p) => ({ ...p, annualManagementFeePercent: updateNumber(e.target.value, 0) }))} />
-                </label>
-                <label>
-                  מקדם קצבה
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" value={assumptions.annuityFactor} onChange={(e) => setAssumptions((p) => ({ ...p, annuityFactor: updateNumber(e.target.value, 1) }))} />
-                </label>
-                <label className="col-span-2">
-                  תשואה שנתית צפויה % (ריק = ממוצע מהקבצים)
-                  <input
-                    className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2"
-                    type="number"
-                    step="0.1"
-                    value={assumptions.expectedAnnualReturnPercentOverride ?? ''}
-                    onChange={(e) =>
-                      setAssumptions((p) => ({
-                        ...p,
-                        expectedAnnualReturnPercentOverride: e.target.value === '' ? undefined : updateNumber(e.target.value, 0)
-                      }))
-                    }
-                  />
-                </label>
-              </div>
+          <article className="card">
+            <h2><BadgeCheck size={18} /> נתונים שזוהו אוטומטית</h2>
+            <div className="facts-grid">
+              <div><span>גיל</span><strong>{extractedProfile.age ?? '-'}</strong></div>
+              <div><span>מין</span><strong>{extractedProfile.gender ?? '-'}</strong></div>
+              <div><span>יתרה נוכחית</span><strong>{extractedProfile.currentBalance !== undefined ? formatCurrency(extractedProfile.currentBalance) : '-'}</strong></div>
+              <div><span>הפקדה חודשית</span><strong>{extractedProfile.monthlyContribution !== undefined ? formatCurrency(extractedProfile.monthlyContribution) : '-'}</strong></div>
+              <div><span>תשואה שנתית</span><strong>{extractedProfile.annualReturnPercent !== undefined ? formatPercent(extractedProfile.annualReturnPercent) : '-'}</strong></div>
+              <div><span>דמי ניהול</span><strong>{extractedProfile.managementFeePercent !== undefined ? formatPercent(extractedProfile.managementFeePercent) : '-'}</strong></div>
+            </div>
+          </article>
+
+          <article className="card">
+            <h2><Calculator size={18} /> הנחות חישוב</h2>
+            <div className="form-grid">
+              <label>גיל נוכחי<input type="number" value={assumptions.currentAge} onChange={(e) => setAssumptions((p) => ({ ...p, currentAge: updateNumber(e.target.value, 0) }))} /></label>
+              <label>גיל פרישה<input type="number" value={assumptions.retirementAge} onChange={(e) => setAssumptions((p) => ({ ...p, retirementAge: updateNumber(e.target.value, 0) }))} /></label>
+              <label>יתרה נוכחית<input type="number" value={assumptions.startingBalanceOverride ?? 0} onChange={(e) => setAssumptions((p) => ({ ...p, startingBalanceOverride: updateNumber(e.target.value, 0) }))} /></label>
+              <label>הפקדה שנתית<input type="number" value={assumptions.annualContribution} onChange={(e) => setAssumptions((p) => ({ ...p, annualContribution: updateNumber(e.target.value, 0) }))} /></label>
+              <label>צמיחת הפקדה %<input type="number" step="0.1" value={assumptions.annualContributionGrowthPercent} onChange={(e) => setAssumptions((p) => ({ ...p, annualContributionGrowthPercent: updateNumber(e.target.value, 0) }))} /></label>
+              <label>דמי ניהול %<input type="number" step="0.01" value={assumptions.annualManagementFeePercent} onChange={(e) => setAssumptions((p) => ({ ...p, annualManagementFeePercent: updateNumber(e.target.value, 0) }))} /></label>
+              <label>אינפלציה %<input type="number" step="0.1" value={assumptions.annualInflationPercent} onChange={(e) => setAssumptions((p) => ({ ...p, annualInflationPercent: updateNumber(e.target.value, 0) }))} /></label>
+              <label>מקדם קצבה<input type="number" value={assumptions.annuityFactor} onChange={(e) => setAssumptions((p) => ({ ...p, annuityFactor: updateNumber(e.target.value, 1) }))} /></label>
+              <label className="span-2">
+                תשואה שנתית ידנית % (ריק = ממוצע מהקבצים)
+                <input
+                  type="number"
+                  step="0.1"
+                  value={assumptions.expectedAnnualReturnPercentOverride ?? ''}
+                  onChange={(e) => setAssumptions((p) => ({ ...p, expectedAnnualReturnPercentOverride: e.target.value ? updateNumber(e.target.value, 0) : undefined }))}
+                />
+              </label>
+            </div>
+            <div className="inline-actions">
+              <button className="btn-secondary" onClick={() => setAssumptions((p) => ({ ...p, expectedAnnualReturnPercentOverride: MARKET_BENCHMARK_NOMINAL_RETURN }))}>
+                קבע תשואת שוק מקובלת ({MARKET_BENCHMARK_NOMINAL_RETURN}%)
+              </button>
             </div>
 
-            <div className="rounded-3xl border border-slate-800 bg-slate-900/80 p-5">
-              <h3 className="mb-4 text-lg font-black text-white">הנחות מס</h3>
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <label>
-                  פטור קצבה %
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" step="0.1" value={taxConfig.pensionExemptionPercent} onChange={(e) => setTaxConfig((p) => ({ ...p, pensionExemptionPercent: updateNumber(e.target.value, 0) }))} />
-                </label>
-                <label>
-                  נקודות זיכוי
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" step="0.25" value={taxConfig.creditPoints} onChange={(e) => setTaxConfig((p) => ({ ...p, creditPoints: updateNumber(e.target.value, 0) }))} />
-                </label>
-                <label className="col-span-2">
-                  שווי נקודת זיכוי חודשית
-                  <input className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 p-2" type="number" value={taxConfig.creditPointValueMonthly} onChange={(e) => setTaxConfig((p) => ({ ...p, creditPointValueMonthly: updateNumber(e.target.value, 0) }))} />
-                </label>
-              </div>
-              <p className="mt-3 text-xs text-slate-400">מדרגות המס ברירת מחדל ניתנות לשינוי בקוד לפי שנת מס רלוונטית.</p>
+            <h3>הנחות מס</h3>
+            <div className="form-grid">
+              <label>פטור קצבה %<input type="number" step="0.1" value={taxConfig.pensionExemptionPercent} onChange={(e) => setTaxConfig((p) => ({ ...p, pensionExemptionPercent: updateNumber(e.target.value, 0) }))} /></label>
+              <label>נקודות זיכוי<input type="number" step="0.25" value={taxConfig.creditPoints} onChange={(e) => setTaxConfig((p) => ({ ...p, creditPoints: updateNumber(e.target.value, 0) }))} /></label>
+              <label className="span-2">שווי נקודה חודשי<input type="number" value={taxConfig.creditPointValueMonthly} onChange={(e) => setTaxConfig((p) => ({ ...p, creditPointValueMonthly: updateNumber(e.target.value, 0) }))} /></label>
             </div>
-          </section>
-        </main>
+          </article>
+        </section>
 
-        <section className="mt-6 rounded-3xl border border-slate-800 bg-slate-900/80 p-5">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-            <h2 className="text-xl font-black text-white">תוצאות חישוב</h2>
-            <button
-              onClick={downloadReport}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-600 bg-slate-950 px-4 py-2 text-sm font-bold hover:border-cyan-400 hover:text-cyan-200"
-            >
-              <Download size={16} />
-              ייצוא דוח JSON
-            </button>
+        <section className="card result-card">
+          <div className="result-head">
+            <h2><CircleDollarSign size={18} /> תוצאות תחזית</h2>
+            <p>חישוב לפי נתוני קבצים + הנחות מס/אינפלציה</p>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-5">
-            <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4">
-              <p className="mb-1 text-xs text-slate-400">תשואה ממוצעת מהקבצים</p>
-              <p className="flex items-center gap-2 text-xl font-black text-cyan-200"><TrendingUp size={18} />{formatPercent(result.inferredAverageReturnPercent)}</p>
+          {showReturnWarning && (
+            <div className="alert warning">
+              <AlertTriangle size={16} />
+              <span>
+                התשואה שנבחרה ({formatPercent(effectiveNominalReturn)}) גבוהה משמעותית מבנצ'מרק שוק ({formatPercent(MARKET_BENCHMARK_NOMINAL_RETURN)}).
+                מומלץ לאמת הנחה או להחזיר לברירת שוק.
+              </span>
             </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4">
-              <p className="mb-1 text-xs text-slate-400">הון חזוי בפרישה</p>
-              <p className="text-xl font-black text-white">{formatCurrency(result.projectedFinalBalance)}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4">
-              <p className="mb-1 text-xs text-slate-400">קצבה חודשית ברוטו</p>
-              <p className="text-xl font-black text-white">{formatCurrency(result.grossMonthlyPension)}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4">
-              <p className="mb-1 text-xs text-slate-400">מס חודשי מוערך</p>
-              <p className="flex items-center gap-2 text-xl font-black text-amber-200"><ShieldAlert size={18} />{formatCurrency(result.estimatedMonthlyTax)}</p>
-            </div>
-            <div className="rounded-2xl border border-slate-800 bg-slate-950 p-4">
-              <p className="mb-1 text-xs text-slate-400">קצבה חודשית נטו</p>
-              <p className="text-xl font-black text-emerald-200">{formatCurrency(result.netMonthlyPension)}</p>
-            </div>
+          )}
+
+          <div className="kpi-grid">
+            <div><span>תשואה נומינלית</span><strong>{formatPercent(result.usedAnnualReturnPercent)}</strong></div>
+            <div><span>תשואה ריאלית</span><strong>{formatPercent(result.realAnnualReturnPercent)}</strong></div>
+            <div><span>הון חזוי בפרישה</span><strong>{formatCurrency(result.projectedFinalBalance)}</strong></div>
+            <div><span>קצבה חודשית ברוטו</span><strong>{formatCurrency(result.grossMonthlyPension)}</strong></div>
+            <div><span>מס חודשי מוערך</span><strong>{formatCurrency(result.estimatedMonthlyTax)}</strong></div>
+            <div><span>קצבה חודשית נטו</span><strong>{formatCurrency(result.netMonthlyPension)}</strong></div>
           </div>
 
-          <div className="mt-5 grid grid-cols-1 gap-3 text-sm md:grid-cols-3">
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-              <p className="text-slate-400">שנים עד פרישה</p>
-              <p className="font-bold">{formatNumber(result.yearsToRetirement)}</p>
-            </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-              <p className="text-slate-400">תשואה נטו אחרי דמי ניהול</p>
-              <p className="font-bold">{formatPercent(result.netAnnualReturnPercent)}</p>
-            </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-              <p className="text-slate-400">שיעור מס אפקטיבי על קצבה</p>
-              <p className="font-bold">{formatPercent(result.effectiveTaxRatePercent)}</p>
-            </div>
-          </div>
-
-          <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-800">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-800/70">
+          <div className="table-wrap compact">
+            <table>
+              <thead>
                 <tr>
-                  <th className="px-3 py-2 text-right">גיל</th>
-                  <th className="px-3 py-2 text-right">יתרת פתיחה</th>
-                  <th className="px-3 py-2 text-right">הפקדה שנתית</th>
-                  <th className="px-3 py-2 text-right">יתרת סגירה</th>
+                  <th>גיל</th>
+                  <th>יתרת פתיחה</th>
+                  <th>הפקדה שנתית</th>
+                  <th>יתרת סגירה</th>
                 </tr>
               </thead>
               <tbody>
-                {result.projection.slice(0, 12).map((row) => (
-                  <tr key={row.yearIndex} className="border-t border-slate-800">
-                    <td className="px-3 py-2">{row.age}</td>
-                    <td className="px-3 py-2">{formatCurrency(row.startBalance)}</td>
-                    <td className="px-3 py-2">{formatCurrency(row.annualContribution)}</td>
-                    <td className="px-3 py-2">{formatCurrency(row.endBalance)}</td>
+                {result.projection.slice(0, 15).map((row) => (
+                  <tr key={row.yearIndex}>
+                    <td>{row.age}</td>
+                    <td>{formatCurrency(row.startBalance)}</td>
+                    <td>{formatCurrency(row.annualContribution)}</td>
+                    <td>{formatCurrency(row.endBalance)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="mt-3 flex items-center gap-2 text-xs text-slate-400">
-            <Calculator size={14} />
-            המערכת היא כלי הערכה בלבד ולא ייעוץ פנסיוני/מס אישי. מומלץ לבצע תיקוף מול דוח מסלקה ויועץ מורשה.
+
+          <div className="source-box">
+            <h3><LinkIcon size={14} /> מקורות מקצועיים לחישוב (נבדקו ב-9 באפריל 2026)</h3>
+            {legalSources.map((s) => (
+              <a key={s.url} href={s.url} target="_blank" rel="noreferrer">{s.title}</a>
+            ))}
+          </div>
+
+          <p className="disclaimer">
+            כלי תכנוני בלבד, לא ייעוץ פנסיוני/מס אישי. במסלולים מורכבים חובה לבדוק מול דוח מסלקה, יועץ פנסיוני ומומחה מס.
           </p>
         </section>
       </div>

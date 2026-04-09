@@ -68,10 +68,12 @@ export const calculatePensionProjection = (
   const inferredAverageFeePercent = average(
     yearlyRecords.map((row) => row.managementFeePercent).filter((n): n is number => n !== undefined)
   );
-  const startingBalance = inferStartingBalance(yearlyRecords);
+  const startingBalance = assumptions.startingBalanceOverride ?? inferStartingBalance(yearlyRecords);
 
   const usedReturn = assumptions.expectedAnnualReturnPercentOverride ?? inferredAverageReturnPercent;
   const netAnnualReturnPercent = usedReturn - assumptions.annualManagementFeePercent;
+  const realAnnualReturnPercent =
+    ((1 + netAnnualReturnPercent / 100) / (1 + assumptions.annualInflationPercent / 100) - 1) * 100;
   const netReturnFactor = 1 + netAnnualReturnPercent / 100;
   const yearsToRetirement = Math.max(0, assumptions.retirementAge - assumptions.currentAge);
 
@@ -103,6 +105,8 @@ export const calculatePensionProjection = (
     inferredStartingBalance: startingBalance,
     inferredAverageReturnPercent,
     inferredAverageFeePercent,
+    usedAnnualReturnPercent: usedReturn,
+    realAnnualReturnPercent,
     netAnnualReturnPercent,
     projectedFinalBalance: balance,
     grossMonthlyPension,
@@ -112,4 +116,3 @@ export const calculatePensionProjection = (
     projection
   };
 };
-

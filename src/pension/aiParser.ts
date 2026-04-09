@@ -1,5 +1,6 @@
 import { AIParseConfig, ParsedPensionFile } from './types';
 import { parsePensionFile } from './parser';
+import { extractPdfText } from './pdfText';
 
 interface AIAdapterResponse {
   text: string;
@@ -11,11 +12,20 @@ File name: ${fileName}
 
 Return only JSON with this exact schema:
 {
+  "profile": {
+    "age": 35,
+    "gender": "male",
+    "currentBalance": 255000,
+    "annualReturnPercent": 6.1,
+    "managementFeePercent": 0.8,
+    "monthlyContribution": 3000
+  },
   "records": [
     {
       "year": 2023,
       "openingBalance": 100000,
       "contributions": 25000,
+      "monthlyContribution": 2083,
       "closingBalance": 129000,
       "returnPercent": 4.1,
       "managementFeePercent": 0.8
@@ -119,10 +129,19 @@ const callProvider = async (cfg: AIParseConfig, prompt: string): Promise<AIAdapt
 };
 
 export const parsePensionFileWithAI = async (file: File, cfg: AIParseConfig): Promise<ParsedPensionFile> => {
-  const content = await file.text();
+  const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+  const content = isPdf ? await extractPdfText(file) : await file.text();
   const prompt = buildPrompt(file.name, content);
   const aiResponse = await callProvider(cfg, prompt);
   const raw = JSON.parse(extractJsonObject(aiResponse.text)) as {
+    profile?: {
+      age?: number | null;
+      gender?: 'male' | 'female' | 'unknown' | null;
+      currentBalance?: number | null;
+      annualReturnPercent?: number | null;
+      managementFeePercent?: number | null;
+      monthlyContribution?: number | null;
+    };
     records?: Array<{
       year?: number;
       openingBalance?: number | null;
@@ -130,6 +149,7 @@ export const parsePensionFileWithAI = async (file: File, cfg: AIParseConfig): Pr
       closingBalance?: number | null;
       returnPercent?: number | null;
       managementFeePercent?: number | null;
+      monthlyContribution?: number | null;
     }>;
     warnings?: string[];
   };
@@ -142,11 +162,20 @@ export const parsePensionFileWithAI = async (file: File, cfg: AIParseConfig): Pr
       contributions: r.contributions ?? undefined,
       closingBalance: r.closingBalance ?? undefined,
       returnPercent: r.returnPercent ?? undefined,
-      managementFeePercent: r.managementFeePercent ?? undefined
+      managementFeePercent: r.managementFeePercent ?? undefined,
+      monthlyContribution: r.monthlyContribution ?? undefined
     }));
 
   return {
     fileName: file.name,
+    profile: {
+      age: raw.profile?.age ?? undefined,
+      gender: raw.profile?.gender ?? undefined,
+      currentBalance: raw.profile?.currentBalance ?? undefined,
+      annualReturnPercent: raw.profile?.annualReturnPercent ?? undefined,
+      managementFeePercent: raw.profile?.managementFeePercent ?? undefined,
+      monthlyContribution: raw.profile?.monthlyContribution ?? undefined
+    },
     records,
     warnings: raw.warnings ?? []
   };
@@ -172,4 +201,3 @@ export const parsePensionFileWithFallback = async (
     };
   }
 };
-

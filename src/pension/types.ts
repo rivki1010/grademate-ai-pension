@@ -5,11 +5,24 @@ export interface PensionFileRecord {
   closingBalance?: number;
   returnPercent?: number;
   managementFeePercent?: number;
+  monthlyContribution?: number;
+}
+
+export type Gender = 'male' | 'female' | 'unknown';
+
+export interface PensionProfile {
+  age?: number;
+  gender?: Gender;
+  currentBalance?: number;
+  annualReturnPercent?: number;
+  managementFeePercent?: number;
+  monthlyContribution?: number;
 }
 
 export interface ParsedPensionFile {
   fileName: string;
   records: PensionFileRecord[];
+  profile: PensionProfile;
   warnings: string[];
 }
 
@@ -29,16 +42,24 @@ export interface UnifiedYearRecord {
   closingBalance?: number;
   returnPercent?: number;
   managementFeePercent?: number;
+  monthlyContribution?: number;
   samples: number;
+}
+
+export interface UnifiedPensionInput {
+  profile: PensionProfile;
+  records: UnifiedYearRecord[];
 }
 
 export interface PensionAssumptions {
   currentAge: number;
   retirementAge: number;
+  startingBalanceOverride?: number;
   annualContribution: number;
   annualContributionGrowthPercent: number;
   expectedAnnualReturnPercentOverride?: number;
   annualManagementFeePercent: number;
+  annualInflationPercent: number;
   annuityFactor: number;
 }
 
@@ -67,6 +88,8 @@ export interface PensionCalculationResult {
   inferredStartingBalance: number;
   inferredAverageReturnPercent: number;
   inferredAverageFeePercent: number;
+  usedAnnualReturnPercent: number;
+  realAnnualReturnPercent: number;
   netAnnualReturnPercent: number;
   projectedFinalBalance: number;
   grossMonthlyPension: number;
